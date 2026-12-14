@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>دفتر قسط</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--p:#4f42ec;--soft:#f2f2fd;--line:#e3e3ee;--red:#c5101c;--green:#08823a;--brown:#985a05}
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#111;font:14px/1.7 Vazirmatn,Tahoma,sans-serif;padding-bottom:80px}
+button,input,select,textarea{font:inherit;color:inherit;background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 12px}
+.pri{background:var(--p);color:#fff;border-color:var(--p)}
+main{max-width:640px;margin:auto;padding:14px}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;background:#fff;border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+nav button{flex:1;border:0}nav .on{background:#e7e8f1;color:var(--p);font-weight:600}
+.card{border:1px solid var(--line);border-radius:18px;background:#fbfcfd;padding:14px;margin-bottom:14px}
+.tint{background:var(--soft);border-color:#cccaf5}.big{font-size:28px;font-weight:800;color:var(--p)}
+.flex{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mute{color:#666;font-size:12px}.red{color:var(--red)}
+.tag{background:#fdecec;color:var(--red);border-radius:20px;padding:0 10px;font-size:12px}
+.item{padding:10px 0;border-bottom:1px solid var(--line)}.item input{width:22px;height:22px;accent-color:var(--p)}
+.grow{flex:1;min-width:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal span{padding:5px 0;border-radius:10px;border:1px solid transparent}
+.cal .due{background:#ffedc7;border:1px dashed var(--brown)}.cal .over{background:#ffecec;border-color:var(--red)}.cal .today{color:var(--p);font-weight:800}
+.donut{width:120px;height:120px;border-radius:50%;display:grid;place-items:center;flex:none}
+.donut div{width:96px;height:96px;border-radius:50%;background:var(--soft);display:grid;place-content:center;text-align:center}
+.bar{display:flex;gap:4px;height:10px;margin:10px 0}.bar i{border-radius:9px}
+dialog{border:1px solid var(--line);border-radius:18px;width:min(420px,94vw)}dialog label{display:block;margin-bottom:6px}dialog input,dialog select,dialog textarea{width:100%;font-size:16px}
+</style></head><body>
+<main id="main">در حال بارگذاری…</main>
+<nav id="nav"></nav>
+<dialog id="dlg"></dialog>
+<script>
+const $=id=>document.getElementById(id),tg=window.Telegram?.WebApp,cloud=tg?.initData&&tg.isVersionAtLeast('6.9')?tg.CloudStorage:null;
+tg?.ready();tg?.expand();
+const M=['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const en=s=>String(s).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const num=s=>Number(en(s).replace(/[^\d]/g,''))||0,fa=n=>Number(n).toLocaleString('fa-IR'),yr=m=>Math.floor(m/12).toLocaleString('fa-IR',{useGrouping:false});
+const parts=d=>Object.fromEntries(new Intl.DateTimeFormat('en-US-u-ca-persian',{year:'numeric',month:'numeric',day:'numeric'}).formatToParts(d).map(x=>[x.type,parseInt(x.value)]));
+const t=parts(new Date()),now=t.year*12+t.month-1,today=t.day;
+const key=m=>Math.floor(m/12)+'-'+String(m%12+1).padStart(2,'0'),idx=k=>{const[y,m]=k.split('-');return y*12+ +m-1};
+let items={},view=now,tab='home';
+const call=(f,...a)=>new Promise((ok,no)=>cloud[f](...a,(e,r)=>e?no(e):ok(r)));
+async function load(){
+  if(!cloud){items=JSON.parse(localStorage.getItem('aghsat')||'{}');return}
+  const keys=await call('getKeys');
+  if(keys.length){const v=await call('getItems',keys);for(const k in v)if(v[k])items[k]=JSON.parse(v[k])}
+}
+async function put(id,o){
+  try{
+    if(cloud)await(o?call('setItem',id,JSON.stringify(o)):call('removeItem',id));
+    o?items[id]=o:delete items[id];
+    if(!cloud)localStorage.setItem('aghsat',JSON.stringify(items));
+  }catch(e){alert('ذخیره نشد')}
+  render();
+}
+const list=()=>Object.entries(items).map(([id,o])=>({...o,id}));
+const active=(i,m)=>m>=idx(i.start)&&(!i.count||m<idx(i.start)+i.count);
+const done=(i,m)=>!!i.done?.[key(m)];
+const rows=(m,income)=>list().filter(i=>(i.kind==='income')===income&&active(i,m)).sort((a,b)=>(a.day||99)-(b.day||99));
+const sum=a=>a.reduce((s,i)=>s+i.amount,0);
+const isLate=(i,m)=>i.kind!=='income'&&!done(i,m)&&(m<now||(m===now&&i.day&&i.day<today));
+function overdue(){const o=[];for(const i of list())if(i.kind!=='income')for(let m=idx(i.start);m<=now;m++)if(active(i,m)&&isLate(i,m))o.push({i,m});return o.sort((a,b)=>a.m-b.m)}
+const monthBar=()=>`<div class="card flex"><button data-go="-1">ماه قبل</button><b>${M[view%12]} ${yr(view)}</b><button data-go="1">ماه بعد</button></div>`;
+function split(){
+  const r=rows(view,false),inc=sum(rows(view,true)),loan=sum(r.filter(i=>i.kind!=='cost')),cost=sum(r)-loan;
+  const pc=v=>inc?Math.round(v/inc*100):0;
+  return{inc,loan,cost,a:Math.min(100,pc(loan)),b:Math.min(100,pc(loan+cost)),
+  html:[['اقساط و بدهی',loan,'var(--p)'],['هزینه‌های ماهانه',cost,'var(--brown)'],[inc-loan-cost<0?'کسری':'باقی‌مانده',Math.abs(inc-loan-cost),inc-loan-cost<0?'var(--red)':'var(--green)']].map(([n,v,c])=>`<div class="flex"><span style="color:${c}">● ${n}</span><b>${fa(v)}</b></div>`).join('')}
+}
+function row(i){
+  const n=i.first?'قسط '+fa(i.first+view-idx(i.start)):i.count>1?'نوبت '+fa(view-idx(i.start)+1)+' از '+fa(i.count):'';
+  return `<div class="item flex"><input type="checkbox" data-tick="${esc(i.id)}" ${done(i,view)?'checked':''}><div class="grow" data-edit="${esc(i.id)}"><b>${esc(i.name)}</b><div class="mute">${[n,i.day?fa(i.day)+' '+M[view%12]:'',esc(i.who),esc(i.note)].filter(Boolean).join(' · ')}</div></div><div><b>${fa(i.amount)}</b><br>${isLate(i,view)?'<span class="tag">عقب‌افتاده</span>':''}</div></div>`;
+}
+function calendar(){
+  // find the Gregorian date of the 1st of the shown Persian month
+  const d=new Date();d.setHours(12);d.setDate(d.getDate()-today+1+Math.round((view-now)*30.44));
+  for(let k=0;k<70;k++){const p=parts(d),m=p.year*12+p.month-1;if(m===view&&p.day===1)break;d.setDate(d.getDate()+(m<view?1:p.day>1&&m===view?-(p.day-1):-1))}
+  let h=['ش','ی','د','س','چ','پ','ج'].map(x=>`<span class="mute">${x}</span>`).join('')+'<span></span>'.repeat((d.getDay()+1)%7);
+  const r=rows(view,false),f=new Date(d);
+  for(let n=1;parts(f).month===view%12+1;n++,f.setDate(f.getDate()+1)){
+    const x=r.filter(i=>i.day===n&&!done(i,view));
+    h+=`<span class="${x.length?isLate(x[0],view)?'over':'due':''} ${view===now&&n===today?'today':''}">${fa(n)}</span>`;
+  }
+  return `<div class="cal">${h}</div>`;
+}
+function render(){
+  const s=split(),o=overdue();let h='';
+  if(tab==='home'){
+    h=`<div class="card tint"><b>درآمد در یک نگاه</b><div class="flex"><div class="donut" style="background:conic-gradient(var(--p) 0 ${s.a}%,var(--brown) 0 ${s.b}%,${s.inc?'var(--green)':'var(--line)'} 0)"><div><span class="mute">کل درآمد</span><b>${fa(s.inc)}</b></div></div><div class="grow">${s.html}</div></div></div>`;
+    if(o.length)h+=`<div class="card red" data-go="${o[0].m-view}">${fa(o.length)} مورد عقب‌افتاده، قدیمی‌ترین: ${M[o[0].m%12]} (${fa(o.reduce((a,x)=>a+x.i.amount,0))} تومان)</div>`;
+    h+=monthBar()+`<div class="card">${calendar()}</div><div class="flex"><button data-act="import">ورود اطلاعات</button><button data-act="export">کپی پشتیبان</button></div>`;
+  }else{
+    const inc=tab==='income',r=rows(view,inc),paid=sum(r.filter(i=>done(i,view))),all=sum(r);
+    h=monthBar();
+    if(inc)h+=`<div class="card"><b>تقسیم درآمد این ماه</b><div class="bar"><i style="flex:${s.a};background:var(--p)"></i><i style="flex:${s.b-s.a};background:var(--brown)"></i><i style="flex:${100-s.b};background:var(--green)"></i></div>${s.html}</div>`;
+    else h+=`<div class="card"><span class="mute">پرداخت‌نشده (تومان)</span><div class="big">${fa(all-paid)}</div><progress style="width:100%" max="${all||1}" value="${paid}"></progress><div class="flex mute"><span>پرداخت‌شده: ${fa(paid)}</span><span>مجموع ماه: ${fa(all)}</span></div></div>`;
+    h+=`<div class="card">${r.map(row).join('')||'موردی در این ماه نیست.'}</div><button class="pri" data-act="add">${inc?'ثبت درآمد':'ثبت هزینه جدید'}</button>`;
+  }
+  $('main').innerHTML=h;
+  $('nav').innerHTML=[['home','خانه'],['cost','هزینه'],['income','درآمد']].map(([k,n])=>`<button data-tab="${k}" class="${tab===k?'on':''}">${n}</button>`).join('');
+}
+function edit(id){
+  const i=items[id]||{kind:tab==='income'?'income':'loan',start:key(view),count:0};
+  const f=(n,l,v)=>`<label>${l}<input name="${n}" value="${esc(v)}"></label>`;
+  $('dlg').innerHTML=`<form method="dialog">${f('name','عنوان',i.name)}<label>نوع<select name="kind">${Object.entries({loan:'وام',buy:'خرید اقساطی',debt:'بدهی',cost:'هزینه ماهانه',income:'درآمد'}).map(([k,n])=>`<option value="${k}" ${i.kind===k?'selected':''}>${n}</option>`).join('')}</select></label>${f('amount','مبلغ (تومان)',i.amount)}${f('day','روز سررسید',i.day)}${f('start','ماه شروع (1405-09)',i.start)}${f('count','تعداد نوبت (0 = بدون پایان)',i.count)}${f('who','طرف حساب',i.who)}${f('note','توضیحات',i.note)}<div class="flex"><button class="pri" value="save">ذخیره</button>${id?'<button value="del">حذف</button>':''}<button value="x" formnovalidate>انصراف</button></div></form>`;
+  $('dlg').returnValue='';$('dlg').showModal();
+  $('dlg').onclose=()=>{
+    const a=$('dlg').returnValue,e=$('dlg').querySelector('form').elements;
+    if(a==='del'&&confirm('حذف شود؟'))return put(id,null);
+    if(a!=='save'||!e.name.value.trim())return;
+    const m=en(e.start.value).match(/^(\d{4})\D(\d{1,2})$/);
+    put(id||'i'+Date.now(),{...i,name:e.name.value.trim(),kind:e.kind.value,amount:num(e.amount.value),day:Math.min(31,num(e.day.value)),start:m&&m[2]>0&&m[2]<13?m[1]+'-'+m[2].padStart(2,'0'):i.start,count:num(e.count.value),who:e.who.value,note:e.note.value});
+  };
+}
+document.addEventListener('click',async ev=>{
+  const d=ev.target.closest('[data-tab],[data-go],[data-edit],[data-act],[data-tick]');if(!d)return;
+  const{tab:tb,go,edit:ed,act,tick}=d.dataset;
+  if(tick){const o=structuredClone(items[tick]);o.done={...o.done};d.checked?o.done[key(view)]=1:delete o.done[key(view)];return put(tick,o)}
+  if(tb)tab=tb;if(go)view+=+go;
+  if(ed)return edit(ed);if(act==='add')return edit();
+  if(act==='export'){await navigator.clipboard.writeText(JSON.stringify(items));return alert('کپی شد')}
+  if(act==='import'){const s=prompt('متن پشتیبان را اینجا بچسبانید');if(!s)return;try{for(const[k,v]of Object.entries(JSON.parse(s)))await put(k,v)}catch(e){alert('متن نامعتبر است')}}
+  render();
+});
+load().then(render,()=>$('main').textContent='خواندن اطلاعات ناموفق بود. دوباره باز کنید.');
+</script></body></html>
